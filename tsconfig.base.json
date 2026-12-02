@@ -1,0 +1,60 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["ES2022"],
+    "sourceMap": true,
+    "declaration": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "noImplicitThis": true,
+    "alwaysStrict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "inlineSources": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "moduleResolution": "node",
+    "importHelpers": true,
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@bilet/contracts": ["packages/contracts/src/index.ts"],
+      "@bilet/core": ["packages/core/src/index.ts"],
+      "@bilet/database-integrations": [
+        "packages/database-integrations/src/index.ts"
+      ],
+      "@bilet/diagnostic-engine": ["packages/diagnostic-engine/src/index.ts"],
+      "@bilet/incident-engine": ["packages/incident-engine/src/index.ts"],
+      "@bilet/instrumentation": ["packages/instrumentation/src/index.ts"],
+      "@bilet/intelligence-engine": [
+        "packages/intelligence-engine/src/index.ts"
+      ],
+      "@bilet/monitoring": ["packages/monitoring/src/index.ts"],
+      "@bilet/nestjs-sdk": ["packages/nestjs-sdk/src/index.ts"],
+      "@bilet/queue-integrations": ["packages/queue-integrations/src/index.ts"],
+      "@bilet/recovery-engine": ["packages/recovery-engine/src/index.ts"],
+      "@bilet/security": ["packages/security/src/index.ts"],
+      "@bilet/shared": ["packages/shared/src/index.ts"],
+      "@bilet/telemetry": ["packages/telemetry/src/index.ts"],
+      "contracts": ["packages/contracts/src/index.ts"],
+      "core": ["packages/core/src/index.ts"],
+      "database-integrations": ["packages/database-integrations/src/index.ts"],
+      "diagnostic-engine": ["packages/diagnostic-engine/src/index.ts"],
+      "incident-engine": ["packages/incident-engine/src/index.ts"],
+      "instrumentation": ["packages/instrumentation/src/index.ts"],
+      "intelligence-engine": ["packages/intelligence-engine/src/index.ts"],
+      "monitoring": ["packages/monitoring/src/index.ts"],
+      "nestjs-sdk": ["packages/nestjs-sdk/src/index.ts"],
+      "queue-integrations": ["packages/queue-integrations/src/index.ts"],
+      "security": ["packages/security/src/index.ts"],
+      "shared": ["packages/shared/src/index.ts"],
+      "telemetry": ["packages/telemetry/src/index.ts"]
+    }
+  },
+  "exclude": ["node_modules", "tmp"]
+}

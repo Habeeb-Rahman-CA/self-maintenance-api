@@ -1,0 +1,21 @@
+{
+  "name": "@bilet/nestjs-sdk",
+  "version": "0.1.0",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^10.0.0 || ^11.0.0",
+    "@nestjs/core": "^10.0.0 || ^11.0.0",
+    "rxjs": "^7.8.0"
+  },
+  "dependencies": {
+    "@bilet/contracts": "*"
+  },
+  "description": "Self-Maintenance SDK for NestJS applications"
+}

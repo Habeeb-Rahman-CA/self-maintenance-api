@@ -1,0 +1,201 @@
+// Prisma schema — Self-Maintenance Engine database
+// Metrics, logs, and traces go to Prometheus/Loki/Tempo, NOT here.
+// PostgreSQL stores configuration, incidents, policies, and audit data.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Application {
+  id            String           @id @default(uuid()) @db.Uuid
+  name          String
+  description   String?
+  environment   String           // e.g. production, staging, development
+  metadata      Json?            @default("{}")
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  instances     ApplicationInstance[]
+  apiKeys       ApiKey[]
+  incidents     Incident[]
+  recoveryPolicies RecoveryPolicy[]
+
+  @@index([name])
+  @@index([environment])
+}
+
+model ApplicationInstance {
+  id            String           @id @default(uuid()) @db.Uuid
+  applicationId String           @db.Uuid
+  instanceId    String           // SDK-generated instance identifier
+  hostname      String?
+  status        String           @default("active") // active, inactive, unhealthy
+  metadata      Json?            @default("{}")
+  lastHeartbeat DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  application   Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  incidents     Incident[]
+
+  @@index([applicationId])
+  @@index([instanceId])
+  @@index([status])
+  @@unique([applicationId, instanceId])
+}
+
+model ApiKey {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  name          String
+  keyHash       String   // hashed API key
+  isActive      Boolean  @default(true)
+  expiresAt     DateTime?
+  createdAt     DateTime @default(now())
+  lastUsedAt    DateTime?
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([keyHash])
+  @@index([isActive])
+}
+
+model Incident {
+  id            String              @id @default(uuid()) @db.Uuid
+  applicationId String              @db.Uuid
+  instanceId    String?             @db.Uuid
+  title         String
+  description   String?
+  severity      String              @default("medium") // low, medium, high, critical
+  status        String              @default("open") // open, investigating, resolved, closed, escalated
+  source        String              @default("sdk") // sdk, engine, dashboard, system
+  detectedAt    DateTime            @default(now())
+  resolvedAt    DateTime?
+  closedAt      DateTime?
+  metadata      Json?               @default("{}")
+
+  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  instance      ApplicationInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull)
+  events        IncidentEvent[]
+  errorGroups   ErrorGroup[]
+  recoveryExecutions RecoveryExecution[]
+
+  @@index([applicationId])
+  @@index([instanceId])
+  @@index([status])
+  @@index([severity])
+  @@index([detectedAt])
+}
+
+model ErrorGroup {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  fingerprint   String   // error fingerprint for grouping
+  title         String
+  message       String
+  count         Int      @default(1)
+  firstSeen     DateTime @default(now())
+  lastSeen      DateTime @default(now())
+  metadata      Json?    @default("{}")
+
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId])
+  @@index([fingerprint])
+  @@index([lastSeen])
+}
+
+model IncidentEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  eventType     String   // telemetry, recovery, approval, status_change, note
+  title         String
+  description   String?
+  timestamp     DateTime @default(now())
+  actor         String?  // who/what triggered this event
+  metadata      Json?    @default("{}")
+
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId])
+  @@index([timestamp])
+}
+
+model RecoveryPolicy {
+  id            String           @id @default(uuid()) @db.Uuid
+  applicationId String           @db.Uuid
+  name          String
+  description   String?
+  action        String           // restart_pool, clear_cache, reconnect_db, custom
+  conditions    Json             // conditions under which this policy applies
+  parameters    Json?            @default("{}")
+  autoApprove   Boolean          @default(false) // if true, no manual approval needed
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  application   Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  executions    RecoveryExecution[]
+
+  @@index([applicationId])
+  @@index([action])
+  @@index([isActive])
+}
+
+model RecoveryExecution {
+  id            String              @id @default(uuid()) @db.Uuid
+  incidentId    String              @db.Uuid
+  policyId      String?             @db.Uuid
+  action        String
+  status        String              @default("pending") // pending, approved, executed, failed, rejected, expired
+  parameters    Json?               @default("{}")
+  result        Json?               @default("{}")
+  executedAt    DateTime?
+  completedAt   DateTime?
+  executedBy    String?             // sdk, engine, or user id
+  errorMessage  String?
+
+  incident      Incident            @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  policy        RecoveryPolicy?     @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  approvals     Approval[]
+
+  @@index([incidentId])
+  @@index([policyId])
+  @@index([status])
+  @@index([executedAt])
+}
+
+model Approval {
+  id                   String   @id @default(uuid()) @db.Uuid
+  recoveryExecutionId  String   @db.Uuid
+  approverId           String   // user who approved/rejected
+  decision             String   // approved, rejected
+  comment              String?
+  createdAt            DateTime @default(now())
+
+  recoveryExecution    RecoveryExecution @relation(fields: [recoveryExecutionId], references: [id], onDelete: Cascade)
+
+  @@index([recoveryExecutionId])
+  @@index([decision])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  action      String   // e.g. "application.registered", "incident.resolved"
+  entityType  String
+  entityId    String
+  actorId     String?
+  oldValues   Json?
+  newValues   Json?
+  timestamp   DateTime @default(now())
+  metadata    Json?    @default("{}")
+
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([timestamp])
+}

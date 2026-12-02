@@ -1,0 +1,9 @@
+{
+  "name": "database-integrations",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/database-integrations/src",
+  "projectType": "library",
+  "tags": [],
+  "// targets": "to see all targets run: nx show project database-integrations --web",
+  "targets": {}
+}
