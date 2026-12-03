@@ -65,7 +65,7 @@ export class ApplicationsService {
       include: {
         instances: true,
         incidents: {
-          orderBy: { detectedAt: 'desc' },
+          orderBy: { firstSeenAt: 'desc' },
           take: 10,
         },
       },

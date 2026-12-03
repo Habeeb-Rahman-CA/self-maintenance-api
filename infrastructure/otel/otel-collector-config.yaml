@@ -6,14 +6,33 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
+processors:
+  batch:
+    timeout: 5s
+    send_batch_max_size: 1000
+
 exporters:
   otlp/tempo:
     endpoint: tempo:4317
     tls:
       insecure: true
 
+  logging:
+    loglevel: debug
+
 service:
   pipelines:
     traces:
       receivers: [otlp]
+      processors: [batch]
       exporters: [otlp/tempo]
+
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [logging]
+
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [logging]

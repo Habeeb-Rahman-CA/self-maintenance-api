@@ -10,6 +10,7 @@ import { TelemetryBuffer } from '../transport/telemetry-buffer';
 import { SelfMaintainSdkConfig } from '../module/self-maintain-sdk.config';
 import { ApplicationIdentityService } from '../identity/application-identity.service';
 import { DEFAULT_SENSITIVE_CONFIG, SensitiveConfig } from '../types/sdk-options';
+import { TraceContextService } from '../trace/trace-context.service';
 
 @Injectable()
 export class HttpMonitoringInterceptor implements NestInterceptor {
@@ -19,12 +20,29 @@ export class HttpMonitoringInterceptor implements NestInterceptor {
     private readonly config: SelfMaintainSdkConfig,
     private readonly identity: ApplicationIdentityService,
     private readonly buffer: TelemetryBuffer,
+    private readonly traceContext: TraceContextService,
     private readonly sensitiveConfig: SensitiveConfig = DEFAULT_SENSITIVE_CONFIG,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest();
     const startTime = Date.now();
+
+    // Extract trace context from incoming request
+    const traceparent = request.headers['traceparent'] as string | undefined;
+    let traceContext: ReturnType<typeof this.traceContext.extractFromHeader> | null = null;
+
+    if (traceparent) {
+      traceContext = this.traceContext.extractFromHeader(traceparent);
+    }
+
+    if (!traceContext) {
+      // Create a new root trace for this request
+      traceContext = this.traceContext.createRootTrace();
+    } else {
+      // Create a child span for this request
+      traceContext = this.traceContext.createChildSpan(traceContext.parentSpanId);
+    }
 
     const sensitiveHeaders = new Set(
       this.sensitiveConfig.sensitiveHeaders.map((h) => h.toLowerCase()),
@@ -59,6 +77,9 @@ export class HttpMonitoringInterceptor implements NestInterceptor {
           const event = {
             eventType,
             timestamp: new Date().toISOString(),
+            traceId: traceContext.traceId,
+            spanId: traceContext.spanId,
+            parentSpanId: traceContext.parentSpanId,
             data: {
               applicationId: this.config.applicationId,
               instanceId: this.config.instanceId,
@@ -76,7 +97,12 @@ export class HttpMonitoringInterceptor implements NestInterceptor {
           this.buffer.push({
             eventType: event.eventType,
             timestamp: event.timestamp,
-            data: event.data,
+            data: {
+              ...event.data,
+              traceId: event.traceId,
+              spanId: event.spanId,
+              parentSpanId: event.parentSpanId,
+            },
             enqueuedAt: Date.now(),
           });
         },
@@ -86,6 +112,9 @@ export class HttpMonitoringInterceptor implements NestInterceptor {
           const event = {
             eventType: 'exception' as const,
             timestamp: new Date().toISOString(),
+            traceId: traceContext.traceId,
+            spanId: traceContext.spanId,
+            parentSpanId: traceContext.parentSpanId,
             data: {
               applicationId: this.config.applicationId,
               instanceId: this.config.instanceId,
@@ -101,7 +130,12 @@ export class HttpMonitoringInterceptor implements NestInterceptor {
           this.buffer.push({
             eventType: event.eventType,
             timestamp: event.timestamp,
-            data: event.data,
+            data: {
+              ...event.data,
+              traceId: event.traceId,
+              spanId: event.spanId,
+              parentSpanId: event.parentSpanId,
+            },
             enqueuedAt: Date.now(),
           });
         },

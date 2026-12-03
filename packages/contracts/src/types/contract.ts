@@ -19,3 +19,14 @@ export interface ContractResponse<T = unknown> {
   timestamp: string;
   requestId: string;
 }
+
+export interface ErrorResponse {
+  success: false;
+  error: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
+  timestamp: string;
+  requestId: string;
+}

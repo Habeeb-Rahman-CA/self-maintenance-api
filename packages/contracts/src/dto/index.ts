@@ -28,25 +28,107 @@ export interface RegisterInstanceResponse {
   status: 'active' | 'inactive';
 }
 
-export interface HeartbeatRequest {
+export interface IncidentInput {
   applicationId: string;
-  instanceId: string;
-  timestamp: string;
+  instanceId?: string;
+  traceId?: string;
+  fingerprint?: string;
+  title: string;
+  description?: string;
+  severity?: 'low' | 'medium' | 'high' | 'critical';
+  source?: 'sdk' | 'engine' | 'dashboard' | 'system';
+  metadata?: Record<string, unknown>;
 }
 
-export interface HeartbeatResponse {
-  status: 'ok';
-  nextHeartbeatInSeconds: number;
+export interface IncidentUpdateInput {
+  title?: string;
+  description?: string;
+  severity?: 'low' | 'medium' | 'high' | 'critical';
+  status?: 'open' | 'investigating' | 'awaiting_approval' | 'recovering' | 'resolved' | 'closed';
+  assignedTo?: string;
+  resolutionNotes?: string;
+  resolvedAt?: Date | null;
+  closedAt?: Date | null;
+  metadata?: Record<string, unknown>;
 }
 
-export interface RecoveryCommandRequest {
+export interface IncidentTimelineInput {
   incidentId: string;
-  action: 'restart_pool' | 'clear_cache' | 'reconnect_db' | 'custom';
-  parameters?: Record<string, unknown>;
-  expiresAt: string;
+  eventType: 'signal_detected' | 'status_changed' | 'assigned' | 'resolved' | 'reopened' | 'note_added' | 'severity_changed';
+  title: string;
+  description?: string;
+  actor?: string;
+  metadata?: Record<string, unknown>;
 }
 
-export interface RecoveryCommandResponse {
-  commandId: string;
-  status: 'pending' | 'executed' | 'failed' | 'expired';
+export interface FingerprintInput {
+  applicationId: string;
+  fingerprint: string;
+  title: string;
+  message: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreateIncidentFromSignalInput {
+  applicationId: string;
+  instanceId?: string;
+  traceId?: string;
+  fingerprint: string;
+  title: string;
+  description?: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  signalData: Record<string, unknown>;
+}
+
+export interface SignalGroupingResult {
+  shouldCreateNew: boolean;
+  existingIncidentId?: string;
+  fingerprintId?: string;
+  reason: string;
+}
+
+export interface RecoveryPolicyInput {
+  applicationId: string;
+  name: string;
+  description?: string;
+  actionId?: string;
+  action: string;
+  conditions: Record<string, unknown>;
+  parameters?: Record<string, unknown>;
+  autoApprove?: boolean;
+  maxAttempts?: number;
+  cooldownSeconds?: number;
+}
+
+export interface CreateRecoveryExecutionInput {
+  incidentId: string;
+  applicationId: string;
+  instanceId?: string;
+  actionId: string;
+  action: string;
+  parameters: Record<string, unknown>;
+  triggeredBy: string;
+}
+
+export interface ApprovalActionInput {
+  executionId: string;
+  approverId: string;
+  comment?: string;
+}
+
+export interface IntelligenceDiagnoseInput {
+  incidentId: string;
+}
+
+export interface MetricDataPoint {
+  metricName: string;
+  value: number;
+  timestamp: string;
+  tags?: Record<string, string>;
+}
+
+export interface RecordMetricsInput {
+  applicationId: string;
+  instanceId?: string;
+  dataPoints: MetricDataPoint[];
 }

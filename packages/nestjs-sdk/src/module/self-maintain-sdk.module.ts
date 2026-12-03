@@ -6,10 +6,12 @@ import {
 } from '@nestjs/common';
 import { SelfMaintainSdkConfig } from './self-maintain-sdk.config';
 import { ApplicationIdentityService } from '../identity/application-identity.service';
+import { TraceContextService } from '../trace/trace-context.service';
 import { TelemetryBuffer } from '../transport/telemetry-buffer';
 import { TelemetryExporter } from '../transport/telemetry-exporter.service';
 import { HttpMonitoringInterceptor } from '../interceptor/http-monitoring.interceptor';
 import { ExceptionMonitoringFilter } from '../filter/exception-monitoring.filter';
+import { LocalActionExecutor } from '../recovery/local-action-executor';
 import { SdkOptions, SdkOptionsFactory } from '../types/sdk-options';
 import { DEFAULT_SENSITIVE_CONFIG } from '../types/sdk-options';
 
@@ -19,36 +21,64 @@ import { DEFAULT_SENSITIVE_CONFIG } from '../types/sdk-options';
 })
 export class SelfMaintainSdkModule {
   static forRoot(options: SdkOptions): DynamicModule {
-    return {
-      module: SelfMaintainSdkModule,
-      providers: [
+    const providers: Provider[] = [
+      {
+        provide: SelfMaintainSdkConfig,
+        useValue: new SelfMaintainSdkConfig(options),
+      },
+      {
+        provide: TelemetryBuffer,
+        useFactory: (config: SelfMaintainSdkConfig) =>
+          new TelemetryBuffer(
+            config.maxBufferSize,
+            config.batchIntervalMs,
+          ),
+        inject: [SelfMaintainSdkConfig],
+      },
+      TelemetryExporter,
+      ApplicationIdentityService,
+      TraceContextService,
+      HttpMonitoringInterceptor,
+      ExceptionMonitoringFilter,
+      {
+        provide: 'SENSITIVE_CONFIG',
+        useValue: DEFAULT_SENSITIVE_CONFIG,
+      },
+    ];
+
+    // Add LocalActionExecutor if recovery is enabled
+    if (options.recovery?.enabled && options.recovery.engineEndpoint) {
+      providers.push(
         {
-          provide: SelfMaintainSdkConfig,
-          useValue: new SelfMaintainSdkConfig(options),
-        },
-        {
-          provide: TelemetryBuffer,
-          useFactory: (config: SelfMaintainSdkConfig) =>
-            new TelemetryBuffer(
-              config.maxBufferSize,
-              config.batchIntervalMs,
-            ),
+          provide: LocalActionExecutor,
+          useFactory: (config: SelfMaintainSdkConfig) => {
+            const actions = new Map<string, any>();
+            // Default actions will be registered by the consumer
+            return new LocalActionExecutor({
+              engineEndpoint: (config as any).recovery?.engineEndpoint ?? options.endpoint,
+              applicationId: config.applicationId,
+              instanceId: config.instanceId ?? 'default',
+              apiKey: (config as any).recovery?.apiKey ?? '',
+              pollIntervalMs: (config as any).recovery?.pollIntervalMs,
+              commandTimeoutMs: (config as any).recovery?.commandTimeoutMs,
+              registeredActions: actions,
+            }, actions);
+          },
           inject: [SelfMaintainSdkConfig],
         },
-        TelemetryExporter,
-        ApplicationIdentityService,
-        HttpMonitoringInterceptor,
-        ExceptionMonitoringFilter,
-        {
-          provide: 'SENSITIVE_CONFIG',
-          useValue: DEFAULT_SENSITIVE_CONFIG,
-        },
-      ],
+      );
+    }
+
+    return {
+      module: SelfMaintainSdkModule,
+      providers,
       exports: [
         SelfMaintainSdkConfig,
         ApplicationIdentityService,
+        TraceContextService,
         TelemetryBuffer,
         TelemetryExporter,
+        ...(options.recovery?.enabled ? [LocalActionExecutor] : []),
       ],
     };
   }
@@ -118,6 +148,7 @@ export class SelfMaintainSdkModule {
         },
         TelemetryExporter,
         ApplicationIdentityService,
+        TraceContextService,
         HttpMonitoringInterceptor,
         ExceptionMonitoringFilter,
         {
@@ -128,6 +159,7 @@ export class SelfMaintainSdkModule {
       exports: [
         SelfMaintainSdkConfig,
         ApplicationIdentityService,
+        TraceContextService,
         TelemetryBuffer,
         TelemetryExporter,
       ],

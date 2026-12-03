@@ -13,6 +13,13 @@ export interface SdkOptions {
   retryAttempts?: number;
   retryDelayMs?: number;
   disabled?: boolean;
+  recovery?: {
+    enabled?: boolean;
+    engineEndpoint?: string;
+    apiKey?: string;
+    pollIntervalMs?: number;
+    commandTimeoutMs?: number;
+  };
 }
 
 export interface SdkOptionsFactory {
@@ -32,6 +39,13 @@ export interface TelemetryEvent {
 export interface SensitiveConfig {
   sensitiveHeaders: string[];
   sensitiveQueryParams: string[];
+}
+
+export interface TraceContext {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  traceFlags: string;
 }
 
 export const DEFAULT_SENSITIVE_CONFIG: SensitiveConfig = {

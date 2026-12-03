@@ -8,22 +8,19 @@ export type TelemetryEventType =
   | 'runtime_metric';
 
 export interface TelemetryEvent {
-  applicationId: string;
-  instanceId: string;
   eventType: TelemetryEventType;
   timestamp: string;
+  traceId?: string;
+  spanId?: string;
+  parentSpanId?: string;
   data: Record<string, unknown>;
 }
 
-export interface TelemetryBatch {
+export interface TelemetryBatchInput {
   version: ContractVersion;
   applicationId: string;
   instanceId: string;
   events: TelemetryEvent[];
-}
-
-export interface TelemetryIngestRequest {
-  batch: TelemetryBatch;
 }
 
 export interface TelemetryIngestResponse {
@@ -34,4 +31,16 @@ export interface TelemetryIngestResponse {
     code: string;
     message: string;
   }>;
+}
+
+export interface HeartbeatRequest {
+  version: ContractVersion;
+  applicationId: string;
+  instanceId: string;
+  timestamp: string;
+}
+
+export interface HeartbeatResponse {
+  status: 'ok';
+  nextHeartbeatInSeconds: number;
 }

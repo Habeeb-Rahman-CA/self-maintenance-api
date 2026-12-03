@@ -23,6 +23,14 @@ model Application {
   apiKeys       ApiKey[]
   incidents     Incident[]
   recoveryPolicies RecoveryPolicy[]
+  healthStatuses HealthStatus[]
+  metricSnapshots MetricSnapshot[]
+  incidentFingerprints IncidentFingerprint[]
+  diagnostics   Diagnostic[]
+  aiDiagnoses   AIDiagnosis[]
+  aiUsage       AIUsage[]
+  aiCache       AICache[]
+  maintenanceCommands MaintenanceCommand[]
 
   @@index([name])
   @@index([environment])
@@ -41,6 +49,9 @@ model ApplicationInstance {
 
   application   Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   incidents     Incident[]
+  healthStatuses HealthStatus[]
+  metricSnapshots MetricSnapshot[]
+  maintenanceCommands MaintenanceCommand[]
 
   @@index([applicationId])
   @@index([instanceId])
@@ -69,14 +80,20 @@ model Incident {
   id            String              @id @default(uuid()) @db.Uuid
   applicationId String              @db.Uuid
   instanceId    String?             @db.Uuid
+  traceId       String?             // root trace ID for correlation with Tempo
+  fingerprint   String?             // error fingerprint for duplicate grouping
   title         String
   description   String?
   severity      String              @default("medium") // low, medium, high, critical
-  status        String              @default("open") // open, investigating, resolved, closed, escalated
+  status        String              @default("open") // open, investigating, awaiting_approval, recovering, resolved, closed
   source        String              @default("sdk") // sdk, engine, dashboard, system
-  detectedAt    DateTime            @default(now())
+  firstSeenAt   DateTime            @default(now())
+  lastSeenAt    DateTime            @default(now())
   resolvedAt    DateTime?
   closedAt      DateTime?
+  occurrenceCount Int              @default(1)
+  assignedTo    String?             // user ID assigned to investigate
+  resolutionNotes String?          // notes on how the incident was resolved
   metadata      Json?               @default("{}")
 
   application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
@@ -84,12 +101,21 @@ model Incident {
   events        IncidentEvent[]
   errorGroups   ErrorGroup[]
   recoveryExecutions RecoveryExecution[]
+  timeline      IncidentTimeline[]
+  fingerprints  IncidentFingerprint[]
+  recurrences   IncidentRecurrence[] @relation("IncidentRecurrences")
+  previousRecurrences IncidentRecurrence[] @relation("RecurrencePrevious")
+  diagnostics   Diagnostic[]
+  aiDiagnoses   AIDiagnosis[]
+  aiUsage       AIUsage[]
 
   @@index([applicationId])
   @@index([instanceId])
   @@index([status])
   @@index([severity])
-  @@index([detectedAt])
+  @@index([fingerprint])
+  @@index([traceId])
+  @@index([assignedTo])
 }
 
 model ErrorGroup {
@@ -110,9 +136,64 @@ model ErrorGroup {
   @@index([lastSeen])
 }
 
+model IncidentTimeline {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  eventType     String   // signal_detected, status_changed, assigned, resolved, reopened, note_added
+  title         String
+  description   String?
+  actor         String?  // user or system that triggered this event
+  timestamp     DateTime @default(now())
+  metadata      Json?    @default("{}")
+
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId])
+  @@index([timestamp])
+}
+
+model IncidentFingerprint {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  fingerprint   String   // hash of error signature for grouping
+  title         String
+  message       String
+  count         Int      @default(1)
+  firstSeen     DateTime @default(now())
+  lastSeen      DateTime @default(now())
+  incidentId    String?  // linked incident if one exists
+  isActive      Boolean  @default(true)
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  incident      Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@index([fingerprint])
+  @@index([isActive])
+  @@index([lastSeen])
+}
+
+model IncidentRecurrence {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  previousIncidentId String @db.Uuid // the original incident this is a recurrence of
+  recurrenceCount Int     @default(1)
+  detectedAt    DateTime @default(now())
+  metadata      Json?    @default("{}")
+
+  incident      Incident? @relation("IncidentRecurrences", fields: [incidentId], references: [id], onDelete: Cascade)
+  previousIncident Incident? @relation("RecurrencePrevious", fields: [previousIncidentId], references: [id], onDelete: SetNull)
+
+  @@index([incidentId])
+  @@index([previousIncidentId])
+}
+
 model IncidentEvent {
   id            String   @id @default(uuid()) @db.Uuid
   incidentId    String   @db.Uuid
+  traceId       String?    // W3C trace ID from OpenTelemetry
+  spanId        String?    // W3C span ID from OpenTelemetry
+  parentSpanId  String?    // parent span ID for span hierarchy
   eventType     String   // telemetry, recovery, approval, status_change, note
   title         String
   description   String?
@@ -124,6 +205,8 @@ model IncidentEvent {
 
   @@index([incidentId])
   @@index([timestamp])
+  @@index([traceId])
+  @@index([spanId])
 }
 
 model RecoveryPolicy {
@@ -131,11 +214,15 @@ model RecoveryPolicy {
   applicationId String           @db.Uuid
   name          String
   description   String?
+  actionId      String?          // references RecoveryAction
   action        String           // restart_pool, clear_cache, reconnect_db, custom
+  actionRef     RecoveryAction?  @relation("actionRef", fields: [actionId], references: [id], onDelete: SetNull)
   conditions    Json             // conditions under which this policy applies
   parameters    Json?            @default("{}")
   autoApprove   Boolean          @default(false) // if true, no manual approval needed
   isActive      Boolean          @default(true)
+  maxAttempts   Int              @default(3)
+  cooldownSeconds Int           @default(60)
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
@@ -151,14 +238,21 @@ model RecoveryExecution {
   id            String              @id @default(uuid()) @db.Uuid
   incidentId    String              @db.Uuid
   policyId      String?             @db.Uuid
+  actionId      String?             // references RecoveryAction
   action        String
-  status        String              @default("pending") // pending, approved, executed, failed, rejected, expired
+  status        String              @default("pending") // pending, approved, executing, executed, failed, rejected, expired, rolled_back
   parameters    Json?               @default("{}")
   result        Json?               @default("{}")
+  preExecutionSnapshot Json?      @default("{}") // health state before execution
+  postExecutionSnapshot Json?     @default("{}") // health state after execution
+  rollbackStatus  String?           // none, pending, completed, failed
+  rollbackReason  String?
   executedAt    DateTime?
   completedAt   DateTime?
   executedBy    String?             // sdk, engine, or user id
+  actorId       String?             // user who triggered execution
   errorMessage  String?
+  commandId     String?             // references MaintenanceCommand if pull-based
 
   incident      Incident            @relation(fields: [incidentId], references: [id], onDelete: Cascade)
   policy        RecoveryPolicy?     @relation(fields: [policyId], references: [id], onDelete: SetNull)
@@ -168,6 +262,54 @@ model RecoveryExecution {
   @@index([policyId])
   @@index([status])
   @@index([executedAt])
+  @@index([commandId])
+}
+
+model RecoveryAction {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String   // retry_failed_job, reconnect_redis, restart_worker, activate_circuit_breaker, scale_worker_replicas
+  description   String?
+  riskLevel     String   // low, medium, high
+  requiresApproval Boolean @default(false)
+  parameters    Json?    @default("{}") // JSON schema for action parameters
+  preconditions Json?    @default("{}") // conditions that must be met before execution
+  timeoutSeconds Int      @default(300) // max execution time
+  rollbackProcedure String? // description of rollback/compensation procedure
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  policies      RecoveryPolicy[] @relation("actionRef")
+
+  @@index([name])
+  @@index([riskLevel])
+  @@index([requiresApproval])
+  @@index([isActive])
+}
+
+model MaintenanceCommand {
+  id            String   @id @default(uuid()) @db.Uuid
+  commandId     String   // unique command identifier for SDK retrieval
+  applicationId String   @db.Uuid
+  instanceId    String?  @db.Uuid
+  action        String   // recovery action to execute
+  parameters    Json?    @default("{}")
+  status        String   // pending, retrieved, executing, completed, failed, expired, cancelled
+  signature     String?  // cryptographic signature for SDK validation
+  expiresAt     DateTime // when command expires
+  retrievedAt   DateTime?
+  executedAt    DateTime?
+  result        Json?    @default("{}")
+  errorMessage  String?
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  instance      ApplicationInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull)
+
+  @@index([commandId])
+  @@index([applicationId])
+  @@index([instanceId])
+  @@index([status])
+  @@index([expiresAt])
 }
 
 model Approval {
@@ -199,3 +341,170 @@ model AuditLog {
   @@index([action])
   @@index([timestamp])
 }
+
+model HealthStatus {
+  id             String   @id @default(uuid()) @db.Uuid
+  applicationId  String   @db.Uuid
+  instanceId     String?  @db.Uuid
+  overallStatus  String   // healthy, degraded, unhealthy, unknown
+  categoryStatuses Json?  @default("{}")
+  evaluatedAt    DateTime @default(now())
+
+  application  Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  instance     ApplicationInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@index([instanceId])
+  @@index([overallStatus])
+  @@index([evaluatedAt])
+}
+
+model MetricSnapshot {
+  id          String   @id @default(uuid()) @db.Uuid
+  applicationId String  @db.Uuid
+  instanceId  String?   @db.Uuid
+  metricName  String
+  value       Float
+  tags        Json?     @default("{}")
+  recordedAt  DateTime @default(now())
+
+  application  Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  instance     ApplicationInstance? @relation(fields: [instanceId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@index([instanceId])
+  @@index([metricName])
+  @@index([recordedAt])
+  @@index([applicationId, metricName, recordedAt])
+}
+
+model Diagnostic {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  applicationId String   @db.Uuid
+  rootCause     String   // probable root cause description
+  confidence    String   // low, medium, high
+  status        String   // pending, completed, failed
+  provider      String   // which diagnostic provider produced this
+  evidence      Json?    @default("{}") // collected evidence
+  recommendations Json?  @default("{}") // recommended actions
+  createdAt     DateTime @default(now())
+  completedAt   DateTime?
+
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  evidenceItems DiagnosticEvidence[]
+
+  @@index([incidentId])
+  @@index([applicationId])
+  @@index([status])
+  @@index([provider])
+}
+
+model DiagnosticEvidence {
+  id            String   @id @default(uuid()) @db.Uuid
+  diagnosticId  String   @db.Uuid
+  source        String   // metrics, traces, logs, runtime, database, queue, infrastructure
+  title         String
+  description   String?
+  severity      String   // low, medium, high, critical
+  data          Json?    @default("{}") // evidence data
+  timestamp     DateTime @default(now())
+
+  diagnostic    Diagnostic @relation(fields: [diagnosticId], references: [id], onDelete: Cascade)
+
+  @@index([diagnosticId])
+  @@index([source])
+  @@index([timestamp])
+}
+
+model AIDiagnosis {
+  id            String   @id @default(uuid()) @db.Uuid
+  incidentId    String   @db.Uuid
+  applicationId String   @db.Uuid
+  summary       String
+  model         String   // model used for diagnosis
+  provider      String   // AI provider (ollama, openai, anthropic)
+  status        String   // pending, completed, failed
+  summaryText   String   // human-readable summary
+  confidence    Float    // overall confidence score 0-1
+  requiresHumanReview Boolean @default(false)
+  rawResponse   Json?    @default("{}") // raw model response
+  validatedResponse Json? @default("{}") // validated structured response
+  createdAt     DateTime @default(now())
+  completedAt   DateTime?
+
+  incident      Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  causes        AIDiagnosisCause[]
+  recommendations AIDiagnosisRecommendation[]
+
+  @@index([incidentId])
+  @@index([applicationId])
+  @@index([status])
+  @@index([createdAt])
+  aiCache AICache[]
+}
+
+model AIDiagnosisCause {
+  id            String   @id @default(uuid()) @db.Uuid
+  diagnosisId   String   @db.Uuid
+  cause         String
+  confidence    Float    // 0-1
+  evidence      Json?    @default("{}")
+
+  diagnosis     AIDiagnosis @relation(fields: [diagnosisId], references: [id], onDelete: Cascade)
+
+  @@index([diagnosisId])
+}
+
+model AIDiagnosisRecommendation {
+  id            String   @id @default(uuid()) @db.Uuid
+  diagnosisId   String   @db.Uuid
+  title         String
+  description   String
+  risk          String   // low, medium, high
+
+  diagnosis     AIDiagnosis @relation(fields: [diagnosisId], references: [id], onDelete: Cascade)
+
+  @@index([diagnosisId])
+}
+
+model AIUsage {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  incidentId    String?  @db.Uuid
+  model         String
+  provider      String
+  promptTokens  Int
+  completionTokens Int
+  totalTokens   Int
+  estimatedCost Float
+  status        String   // success, error, rate_limited
+  createdAt     DateTime @default(now())
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  incident     Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@index([incidentId])
+  @@index([createdAt])
+}
+
+model AICache {
+  id            String   @id @default(uuid()) @db.Uuid
+  cacheKey      String   // hash of context for cache lookup
+  applicationId String   @db.Uuid
+  diagnosisId   String?  @db.Uuid
+  response      Json?    @default("{}")
+  createdAt     DateTime @default(now())
+  expiresAt     DateTime
+
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  diagnosis     AIDiagnosis? @relation(fields: [diagnosisId], references: [id], onDelete: SetNull)
+
+  @@index([cacheKey])
+  @@index([applicationId])
+  @@index([expiresAt])
+}
+
